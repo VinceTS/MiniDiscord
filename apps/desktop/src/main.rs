@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #[cfg(feature = "demo")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod access_marks_demo;
 mod app_settings;
 mod audio;
@@ -616,16 +618,12 @@ fn main() -> eframe::Result {
 		},
 		renderer: eframe::Renderer::Wgpu,
 		wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
-			wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(gpu::setup(
-				gpu_preference,
-				graphics_api,
-				transparency_available,
-			)),
-			// Keep cursor-driven redraws synchronized even where AutoVsync selects FifoRelaxed.
-			surface: eframe::egui_wgpu::SurfaceConfig {
-				present_mode: eframe::wgpu::PresentMode::Fifo,
-				..eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY
-			},
+			wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
+				eframe::egui_wgpu::WgpuSetupCreateNew {
+					power_preference: eframe::wgpu::PowerPreference::LowPower,
+					..Default::default()
+				},
+			),
 			..Default::default()
 		},
 		persist_window: false,
@@ -1230,6 +1228,7 @@ struct Desktop {
 	system_theme: platform::system_theme::SystemTheme,
 	tray_error: Option<&'static str>,
 	tray_window: tray_window::State,
+    was_hidden_to_tray: bool,
 	restart_on_exit: bool,
 	/// Native menu bar, retitled whenever the interface language changes.
 	#[cfg(target_os = "macos")]
@@ -2953,6 +2952,7 @@ impl Desktop {
 			gsync,
 			tray: None,
 			tray_window,
+			was_hidden_to_tray: false,
 			restart_on_exit: false,
 			#[cfg(target_os = "macos")]
 			app_menu,
@@ -7039,6 +7039,12 @@ impl eframe::App for Desktop {
 			|| ctx.input(|input| input.viewport().close_requested());
 		let minimized = self.tray_window.tray_minimized
 			|| ctx.input(|input| input.viewport().minimized == Some(true));
+		let is_parked = hidden_or_closing || minimized;
+        if is_parked && !self.was_hidden_to_tray {
+            self.messaging.clear_avatars();
+            platform::memory::release_freed_memory();
+        }
+        self.was_hidden_to_tray = is_parked;
 		let active = self.state.user.is_some()
 			&& (self.state.demo || self.state.auth == AuthState::Authenticated);
 		match media_stop(active, hidden_or_closing, minimized) {

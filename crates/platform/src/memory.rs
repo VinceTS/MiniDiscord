@@ -84,15 +84,32 @@ fn trim_now() {
 /// Returns freed allocator memory to the system, such as once playback, a poster batch, or
 /// idle artwork eviction ends. Elsewhere this does nothing.
 pub fn release_freed_memory() {
-	#[cfg(all(target_os = "linux", target_env = "gnu"))]
-	{
-		if let Some(signal) = TRIM_SIGNAL.get() {
-			let (lock, condvar) = &**signal;
-			let mut requested = lock.lock().unwrap_or_else(|e| e.into_inner());
-			*requested = true;
-			condvar.notify_one();
-		} else {
-			trim_now();
-		}
-	}
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        if let Some(signal) = TRIM_SIGNAL.get() {
+            let (lock, condvar) = &**signal;
+            let mut requested = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *requested = true;
+            condvar.notify_one();
+        } else {
+            trim_now();
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut core::ffi::c_void;
+            fn SetProcessWorkingSetSize(
+                h_process: *mut core::ffi::c_void,
+                dw_minimum_working_set_size: usize,
+                dw_maximum_working_set_size: usize,
+            ) -> i32;
+        }
+        unsafe {
+            // Truyền usize::MAX (-1) cho cả min và max để ép Windows xả trang nhớ rỗi khỏi RAM
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
 }
